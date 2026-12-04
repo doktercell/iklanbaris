@@ -60,24 +60,18 @@ def verify_payment(oid: str) -> bool:
     except Exception: pass
     return False
 
-@st.cache_resource
-def get_engine():
-    url = st.secrets.get("DATABASE_URL", os.getenv("DATABASE_URL"))
-    if url:
-        if url.startswith("postgres://"): url = url.replace("postgres://", "postgresql://", 1)
-        return create_engine(url, pool_pre_ping=True)
-    return create_engine("sqlite:///lapak_local.db", connect_args={"check_same_thread": False})
-
-engine = get_engine()
-pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
+# --- MODEL DATABASE DENGAN EXTEND_EXISTING AGAR AMAN SAAT STREAMLIT RERUN ---
 class User(SQLModel, table=True):
+    __tablename__ = "users"
+    __table_args__ = {"extend_existing": True}
     id: Optional[int] = Field(default=None, primary_key=True)
     email: str = Field(index=True, unique=True)
     hashed_password: str
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 class Ad(SQLModel, table=True):
+    __tablename__ = "ads"
+    __table_args__ = {"extend_existing": True}
     id: Optional[int] = Field(default=None, primary_key=True)
     title: str
     category: str
@@ -89,10 +83,23 @@ class Ad(SQLModel, table=True):
     is_featured: bool = Field(default=False, index=True)
     order_id: Optional[str] = Field(default=None, index=True)
     payment_url: Optional[str] = Field(default=None)
-    user_id: int = Field(foreign_key="user.id")
+    user_id: int = Field(foreign_key="users.id")
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
-SQLModel.metadata.create_all(engine)
+@st.cache_resource
+def init_db():
+    url = st.secrets.get("DATABASE_URL", os.getenv("DATABASE_URL"))
+    if url:
+        if url.startswith("postgres://"):
+            url = url.replace("postgres://", "postgresql://", 1)
+        eng = create_engine(url, pool_pre_ping=True)
+    else:
+        eng = create_engine("sqlite:///lapak_local.db", connect_args={"check_same_thread": False})
+    SQLModel.metadata.create_all(eng)
+    return eng
+
+engine = init_db()
+pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 if "order_id" in st.query_params:
     oid_q = st.query_params["order_id"]
@@ -166,5 +173,3 @@ with t_post:
                             uid, uem = u.id, u.email
                         else:
                             nu = User(email=em_in.strip(), hashed_password=pwd_ctx.hash(pw_in))
-                            s.add(nu); s.commit(); s.refresh(nu); uid, uem = nu.id, nu.email
-                        st.session_state.user_id, st.session_state.user_email = uid, uem
